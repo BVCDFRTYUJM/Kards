@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: kards-deck-image
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: ACCESS_PASSWORD
+        sync: false
