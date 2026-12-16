@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -23,6 +24,11 @@ CARDS_JSON = os.path.join(DATA_DIR, "cards.json")
 PORT = 8765
 ACCESS_PASSWORD = os.environ.get("ACCESS_PASSWORD", "").strip()
 AUTH_TOKEN = hashlib.sha256(ACCESS_PASSWORD.encode("utf-8")).hexdigest() if ACCESS_PASSWORD else ""
+
+# 并发限制：同时最多处理 MAX_CONCURRENT 个渲染/同步请求；排队超过 QUEUE_TIMEOUT 秒就返回 429
+MAX_CONCURRENT = max(1, int(os.environ.get("MAX_CONCURRENT", "1")))
+QUEUE_TIMEOUT = float(os.environ.get("QUEUE_TIMEOUT", "30"))
+RENDER_SEM = threading.BoundedSemaphore(MAX_CONCURRENT)
 
 HTML = """<!doctype html>
 <html lang="zh-CN">
@@ -226,19 +232,29 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": "未授权，请先登录"}, 401)
             return
         if self.path == "/sync":
+            if not RENDER_SEM.acquire(timeout=QUEUE_TIMEOUT):
+                self._json({"ok": False, "error": "当前生成的人较多，请稍等几秒再试"}, 429)
+                return
             try:
                 n = K.sync_cards(CARDS_JSON)
                 self._json({"ok": True, "count": n})
             except Exception as e:  # noqa: BLE001
                 self._json({"ok": False, "error": str(e)}, 500)
+            finally:
+                RENDER_SEM.release()
             return
         if self.path == "/render":
+            if not RENDER_SEM.acquire(timeout=QUEUE_TIMEOUT):
+                self._json({"ok": False, "error": "当前生成的人较多，请稍等几秒再试"}, 429)
+                return
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 text = self.rfile.read(length).decode("utf-8")
                 self._handle_render(text)
             except Exception as e:  # noqa: BLE001
                 self._json({"ok": False, "error": str(e)}, 500)
+            finally:
+                RENDER_SEM.release()
             return
         self._json({"ok": False, "error": "unknown endpoint"}, 404)
 
