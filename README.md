@@ -88,6 +88,7 @@ kards-deck-image/
 ├── render_deck.py    命令行渲染
 ├── app.py            本地网页版
 ├── 启动网页版.bat     网页版启动器
+├── fonts/            自带中文字体（避免 Linux 服务器上乱码）
 ├── requirements.txt  部署依赖
 ├── render.yaml       Render 部署配置
 ├── Dockerfile        容器配置
