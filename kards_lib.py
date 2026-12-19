@@ -395,12 +395,28 @@ def fetch_card_image(card: dict, images_dir: str) -> str | None:
 # 6. 合成网格图
 # ---------------------------------------------------------------------------
 def _load_cjk_font(size: int) -> ImageFont.FreeTypeFont:
-    candidates = [
+    """按优先级找一个支持中文的字体：项目自带 fonts/ -> 各系统字体 -> 兜底。"""
+    candidates: list[str] = []
+    # 1) 项目自带字体（最稳，Windows / Linux / 容器都能用）
+    fonts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+    if os.path.isdir(fonts_dir):
+        for fn in sorted(os.listdir(fonts_dir)):
+            if fn.lower().endswith((".otf", ".ttf", ".ttc")):
+                candidates.append(os.path.join(fonts_dir, fn))
+    # 2) 系统字体
+    candidates += [
         "C:/Windows/Fonts/msyh.ttc",
         "C:/Windows/Fonts/msyhbd.ttc",
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/simsun.ttc",
         "C:/Windows/Fonts/Deng.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
     ]
     for path in candidates:
         if os.path.exists(path):
@@ -416,14 +432,15 @@ def render_deck_image(
     resolved: list[dict],
     images_dir: str,
     out_path: str,
-    cards_per_row: int = 5,
+    cards_per_row: int | None = None,
     card_width: int = 240,
     background: tuple = (24, 25, 30),
 ) -> str:
-    """把卡组渲染成一张图。
+    """把卡组渲染成一张图（默认自适应列数，尽量扁一点、宽 > 高）。
 
     头图 = 卡组名 + 大号主国/盟国 + 各费用含量柱状图；
     下方 = 卡面网格，**每张（含重复）各占一格**，按费用从低到高排列。
+    "cards_per_row" 传整数可固定每行列数，传 None 则按目标宽高比自适应。
     """
     # 1) 展开重复卡：每张（含重复）各占一格
     expanded: list[dict] = []
@@ -460,10 +477,6 @@ def render_deck_image(
     w0, h0 = first_img.size if first_img is not None else (500, 702)
     card_height = int(round(card_width * h0 / w0))
 
-    n = len(card_imgs)
-    ncol = max(1, min(cards_per_row, n)) if n else cards_per_row
-    nrow = (n + ncol - 1) // ncol if n else 1
-
     # 6) 版面尺寸（头图 = 卡组名 + 大号阵营 + 柱状图）
     margin = 12
     pad = 20
@@ -483,8 +496,29 @@ def render_deck_image(
     header_h = baseline + hist_label_h          # 头图总高
     grid_y = header_h + 14                      # 卡面起始 y
 
-    img_w = ncol * card_width + (ncol - 1) * margin + pad * 2
-    img_h = grid_y + nrow * card_height + (nrow - 1) * margin + pad
+    n = len(card_imgs)
+
+    def _grid_dims(cols: int):
+        rows = (n + cols - 1) // cols if n else 1
+        w = cols * card_width + (cols - 1) * margin + pad * 2
+        h = grid_y + rows * card_height + (rows - 1) * margin + pad
+        return rows, w, h
+
+    if cards_per_row is None:
+        # 自适应：让整张图偏扁（宽 > 高），在列数 1..n 里挑宽高比最接近 1.5 的
+        if n:
+            ncol, best_diff = 1, None
+            for cols in range(1, n + 1):
+                _, w, h = _grid_dims(cols)
+                diff = abs(w / h - 1.5)
+                if best_diff is None or diff < best_diff:
+                    ncol, best_diff = cols, diff
+        else:
+            ncol = 5
+    else:
+        ncol = max(1, min(cards_per_row, n)) if n else cards_per_row
+
+    nrow, img_w, img_h = _grid_dims(ncol)
 
     canvas = Image.new("RGB", (img_w, img_h), background)
     draw = ImageDraw.Draw(canvas)
